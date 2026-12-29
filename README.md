@@ -30,7 +30,7 @@ qvx ui
 ## Run from Source
 
 ```bash
-git clone https://github.com qvx
+git clone https://github.com/NiriXD/qvx.git
 python -m venv .venv
 source .venv/bin/activate
 pip install -r requirements.txt
