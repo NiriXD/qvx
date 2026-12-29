@@ -1,0 +1,702 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>QVX — Local Memory</title>
+<style>
+  :root {
+    --bg: #111113;
+    --surface: rgba(24, 24, 27, 0.85);
+    --surface-strong: rgba(28, 28, 32, 0.94);
+    --fg: #f4f4f5;
+    --muted: #a1a1aa;
+    --faint: #71717a;
+    --quiet: #52525b;
+    --hover: rgba(255, 255, 255, 0.06);
+    --radius: 16px;
+    --ease: cubic-bezier(0.16, 1, 0.3, 1);
+  }
+  * { box-sizing: border-box; }
+  html, body { height: 100%; margin: 0; }
+  body {
+    background: var(--bg);
+    color: var(--fg);
+    font: 14px/1.5 -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, "Noto Sans", sans-serif;
+    -webkit-font-smoothing: antialiased;
+    text-rendering: optimizeLegibility;
+    overflow-x: hidden;
+  }
+  ::selection { background: rgba(255, 255, 255, 0.18); color: #fff; }
+  button, input { font: inherit; color: inherit; }
+  button { cursor: pointer; border: none; background: none; padding: 0; }
+  input { border: none; outline: none; background: transparent; }
+  input::placeholder { color: var(--quiet); }
+  ::-webkit-scrollbar { width: 8px; height: 8px; }
+  ::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.1); border-radius: 99px; }
+  ::-webkit-scrollbar-track { background: transparent; }
+
+  .shell {
+    max-width: 672px; /* max-w-2xl */
+    margin: 0 auto;
+    padding: 24px 20px 80px;
+  }
+
+  /* Minimal top bar */
+  .topbar { display: flex; align-items: center; justify-content: space-between; margin-bottom: 18px; }
+  .wordmark {
+    font-size: 14px; font-weight: 650; letter-spacing: 0.1em; color: var(--fg);
+    user-select: none;
+  }
+  .topbar-right { display: flex; align-items: center; gap: 14px; }
+  .status {
+    display: inline-flex; align-items: center; gap: 7px;
+    font-size: 12px; color: var(--faint); user-select: none;
+  }
+  .status-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--muted); }
+  .status-dot.paused { background: var(--quiet); }
+  .icon-btn {
+    width: 30px; height: 30px; border-radius: 9px;
+    display: grid; place-items: center; color: var(--faint);
+    transition: background .15s var(--ease), color .15s var(--ease);
+  }
+  .icon-btn:hover { background: var(--hover); color: var(--fg); }
+  .icon-btn svg { width: 16px; height: 16px; }
+
+  /* Spotlight search bar */
+  .search-wrap {
+    position: relative;
+    border-radius: var(--radius);
+    background: var(--surface);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 28px rgba(0,0,0,0.28);
+    transition: background .18s var(--ease);
+  }
+  .search-inner { display: flex; align-items: center; gap: 12px; height: 56px; padding: 0 16px; }
+  .search-icon { width: 18px; height: 18px; color: var(--faint); flex: none; }
+  #search { flex: 1; min-width: 0; height: 100%; font-size: 16px; color: var(--fg); letter-spacing: -0.01em; }
+  kbd {
+    font: 500 11px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--faint); padding: 5px 7px; border-radius: 6px;
+    background: rgba(255,255,255,0.055);
+    white-space: nowrap;
+  }
+  .clear-btn { color: var(--faint); font-size: 17px; padding: 2px 7px; border-radius: 6px; display: none; }
+  .clear-btn:hover { color: var(--fg); background: var(--hover); }
+  .clear-btn.show { display: block; }
+  .progress {
+    position: absolute; left: 16px; right: 16px; bottom: 0; height: 1px;
+    background: rgba(255,255,255,0.22);
+    opacity: 0; transition: opacity .15s;
+  }
+  .progress.active { opacity: 1; }
+
+  /* Minimal text filter tabs */
+  .filters { display: flex; align-items: center; gap: 4px; margin: 18px 0 14px; }
+  .filter-pill {
+    padding: 6px 13px; border-radius: 99px; font-size: 12.5px; font-weight: 500;
+    color: var(--faint);
+    transition: background .16s var(--ease), color .16s var(--ease);
+  }
+  .filter-pill:hover { color: var(--fg); background: var(--hover); }
+  .filter-pill.active { background: #fafafa; color: #111113; font-weight: 600; }
+  .filter-count { margin-left: auto; font-size: 11.5px; color: var(--quiet); user-select: none; }
+
+  /* Compact result rows */
+  .results { display: flex; flex-direction: column; gap: 2px; }
+  .card {
+    display: flex; align-items: center; gap: 12px;
+    min-height: 66px; padding: 10px 12px;
+    border-radius: var(--radius);
+    background: transparent;
+    cursor: pointer;
+    opacity: 0;
+    transform: translateY(4px);
+    animation: appear .22s var(--ease) forwards;
+    transition: background .16s var(--ease), transform .16s var(--ease);
+  }
+  @keyframes appear { to { opacity: 1; transform: translateY(0); } }
+  .card:hover { background: var(--surface); backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px); }
+  .card.selected {
+    background: var(--surface-strong);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+  }
+  .thumb {
+    width: 40px; height: 40px; flex: none; border-radius: 10px;
+    display: grid; place-items: center; overflow: hidden;
+    background: rgba(255,255,255,0.055);
+    color: var(--muted);
+    font: 600 9.5px/1 ui-monospace, SFMono-Regular, Menlo, monospace;
+    letter-spacing: 0.04em;
+  }
+  .thumb img {
+    width: 100%; height: 100%; object-fit: cover;
+    filter: grayscale(1) contrast(0.96);
+    opacity: 0.88;
+  }
+  .thumb svg { width: 20px; height: 20px; color: var(--muted); }
+  .body { flex: 1; min-width: 0; }
+  .line-1 { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
+  .filename {
+    font-size: 13.5px; font-weight: 600; color: var(--fg);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis; min-width: 0;
+  }
+  .relpath {
+    font-size: 11.5px; color: var(--faint);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+    flex: 1; min-width: 0;
+  }
+  .snippet {
+    margin-top: 3px;
+    font-size: 12.5px; color: var(--muted);
+    white-space: nowrap; overflow: hidden; text-overflow: ellipsis;
+  }
+  .snippet mark {
+    background: rgba(255, 255, 255, 0.15);
+    color: #fff;
+    border-radius: 4px;
+    padding: 0 4px;
+  }
+  .meta { display: flex; align-items: center; gap: 8px; margin-top: 3px; font-size: 11px; color: var(--quiet); }
+  .warn {
+    display: inline-flex; align-items: center; gap: 4px;
+    color: var(--muted); background: rgba(255,255,255,0.06);
+    padding: 1px 6px; border-radius: 5px; font-size: 10.5px;
+  }
+  .warn-icon { font-size: 10px; color: var(--muted); }
+
+  /* Actions appear only on hover or keyboard focus */
+  .actions {
+    display: flex; align-items: center; gap: 4px; flex: none;
+    opacity: 0; transform: translateX(4px);
+    pointer-events: none;
+    transition: opacity .15s var(--ease), transform .15s var(--ease);
+  }
+  .card:hover .actions, .card.selected .actions { opacity: 1; transform: none; pointer-events: auto; }
+  .act {
+    font-size: 11.5px; font-weight: 500; padding: 6px 10px; border-radius: 8px;
+    color: var(--muted); background: rgba(255,255,255,0.055);
+    transition: background .14s var(--ease), color .14s var(--ease);
+    white-space: nowrap;
+  }
+  .act:hover { background: rgba(255,255,255,0.11); color: var(--fg); }
+  .act.primary { background: #fafafa; color: #111113; font-weight: 600; }
+  .act.primary:hover { background: #fff; color: #111113; }
+  .act.danger:hover { background: rgba(255,255,255,0.14); color: var(--fg); }
+
+  .empty {
+    text-align: center; padding: 56px 20px; border-radius: var(--radius);
+    background: var(--surface);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    animation: appear .22s var(--ease) both;
+  }
+  .empty h2 { margin: 0 0 5px; font-size: 14px; font-weight: 600; color: var(--fg); }
+  .empty p { margin: 0; font-size: 12.5px; color: var(--faint); }
+  .footer-hints {
+    display: flex; justify-content: center; gap: 16px; flex-wrap: wrap;
+    margin-top: 26px; font-size: 11px; color: var(--quiet);
+  }
+  .footer-hints kbd { margin-right: 4px; padding: 3px 5px; font-size: 10px; }
+
+  /* Settings modal — same restrained monochrome treatment */
+  .overlay {
+    position: fixed; inset: 0; z-index: 20;
+    background: rgba(9, 9, 11, 0.66);
+    backdrop-filter: blur(6px); -webkit-backdrop-filter: blur(6px);
+    display: grid; place-items: center; padding: 20px;
+    opacity: 0; pointer-events: none; transition: opacity .18s var(--ease);
+  }
+  .overlay.open { opacity: 1; pointer-events: auto; }
+  .modal {
+    width: min(580px, 100%); max-height: 86vh; overflow-y: auto;
+    padding: 24px; border-radius: var(--radius);
+    background: rgba(24, 24, 27, 0.94);
+    backdrop-filter: blur(16px); -webkit-backdrop-filter: blur(16px);
+    box-shadow: 0 20px 60px rgba(0,0,0,0.5);
+    transform: translateY(8px);
+    transition: transform .22s var(--ease);
+  }
+  .overlay.open .modal { transform: translateY(0); }
+  .modal-head { display: flex; align-items: flex-start; justify-content: space-between; margin-bottom: 20px; }
+  .modal-head h2 { margin: 0; font-size: 15px; font-weight: 600; }
+  .modal-head p { margin: 3px 0 0; font-size: 12px; color: var(--faint); }
+  .section { margin-top: 20px; }
+  .section-title {
+    font-size: 11px; font-weight: 600; letter-spacing: 0.06em; text-transform: uppercase;
+    color: var(--faint); margin-bottom: 10px;
+  }
+  .row { display: flex; align-items: center; gap: 8px; }
+  .field {
+    flex: 1; min-width: 0; padding: 9px 12px; border-radius: 10px;
+    background: rgba(255,255,255,0.055); color: var(--fg); font-size: 13px;
+  }
+  .field:focus { background: rgba(255,255,255,0.08); }
+  .btn {
+    padding: 9px 14px; border-radius: 10px; font-size: 12.5px; font-weight: 600;
+    background: #fafafa; color: #111113; white-space: nowrap;
+    transition: opacity .15s var(--ease), background .15s var(--ease);
+  }
+  .btn:hover { opacity: 0.88; }
+  .btn.ghost { background: rgba(255,255,255,0.06); color: var(--muted); font-weight: 500; }
+  .btn.ghost:hover { background: rgba(255,255,255,0.1); color: var(--fg); opacity: 1; }
+  .list { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; }
+  .list-item {
+    display: flex; align-items: center; justify-content: space-between; gap: 10px;
+    padding: 8px 11px; border-radius: 10px; background: rgba(255,255,255,0.035);
+    font-size: 12.5px; color: var(--muted);
+  }
+  .list-item span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list-item .sub { color: var(--quiet); font-size: 11px; margin-left: 6px; }
+  .mini-btn { font-size: 11px; color: var(--faint); padding: 4px 7px; border-radius: 6px; flex: none; }
+  .mini-btn:hover { background: var(--hover); color: var(--fg); }
+  .toggle-row {
+    display: flex; align-items: center; justify-content: space-between;
+    padding: 11px 13px; border-radius: 12px; background: rgba(255,255,255,0.035);
+  }
+  .toggle-label { font-size: 13px; font-weight: 550; }
+  .toggle-desc { font-size: 11.5px; color: var(--faint); margin-top: 2px; }
+  .switch { width: 40px; height: 23px; border-radius: 99px; background: rgba(255,255,255,0.12); position: relative; flex: none; transition: background .18s var(--ease); }
+  .switch::after {
+    content: ""; position: absolute; top: 3px; left: 3px; width: 17px; height: 17px;
+    border-radius: 50%; background: var(--muted); transition: transform .2s var(--ease), background .18s;
+  }
+  .switch.on { background: #fafafa; }
+  .switch.on::after { transform: translateX(17px); background: #111113; }
+  .usage-bar { height: 4px; border-radius: 99px; background: rgba(255,255,255,0.08); overflow: hidden; margin-top: 10px; }
+  .usage-fill { height: 100%; border-radius: 99px; background: var(--muted); transition: width .3s var(--ease); }
+  .note { font-size: 11.5px; color: var(--faint); margin-top: 8px; line-height: 1.55; }
+  .note code { color: var(--muted); font-size: 11px; }
+  .status-grid { display: grid; grid-template-columns: repeat(3, 1fr); gap: 6px; }
+  .stat { padding: 10px 12px; border-radius: 10px; background: rgba(255,255,255,0.035); }
+  .stat b { display: block; font-size: 16px; font-weight: 600; color: var(--fg); }
+  .stat small { color: var(--quiet); font-size: 11px; }
+
+  .toast {
+    position: fixed; bottom: 24px; left: 50%; transform: translate(-50%, 8px);
+    z-index: 40; padding: 9px 14px; border-radius: 10px;
+    background: var(--surface-strong);
+    backdrop-filter: blur(12px); -webkit-backdrop-filter: blur(12px);
+    box-shadow: 0 8px 28px rgba(0,0,0,0.4);
+    font-size: 12.5px; color: var(--fg);
+    opacity: 0; pointer-events: none;
+    transition: opacity .18s var(--ease), transform .2s var(--ease);
+  }
+  .toast.show { opacity: 1; transform: translate(-50%, 0); }
+
+  @media (max-width: 560px) {
+    .relpath { display: none; }
+    .actions .act:not(.primary) { display: none; }
+  }
+</style>
+</head>
+<body>
+<div class="shell">
+  <header class="topbar">
+    <div class="wordmark">QVX</div>
+    <div class="topbar-right">
+      <div class="status"><span class="status-dot" id="statusDot"></span><span id="statusText">5 indexed</span></div>
+      <button class="icon-btn" id="settingsBtn" title="Settings" aria-label="Settings">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06A1.65 1.65 0 0 0 9 4.6a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06A1.65 1.65 0 0 0 19.4 9a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/>
+        </svg>
+      </button>
+    </div>
+  </header>
+
+  <div class="search-wrap">
+    <div class="search-inner">
+      <svg class="search-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+      <input id="search" type="text" autocomplete="off" spellcheck="false" placeholder="Search your files and screens…" />
+      <button class="clear-btn" id="clearBtn" title="Clear">×</button>
+      <kbd id="shortcutHint">Ctrl K</kbd>
+    </div>
+    <div class="progress" id="progress"></div>
+  </div>
+
+  <div class="filters" id="filters">
+    <button class="filter-pill active" data-type="all">All</button>
+    <button class="filter-pill" data-type="documents">Documents</button>
+    <button class="filter-pill" data-type="images">Images</button>
+    <button class="filter-pill" data-type="screen" title="Captured screen history">Screen</button>
+    <span class="filter-count" id="resultMeta"></span>
+  </div>
+
+  <main class="results" id="results"></main>
+
+  <div class="footer-hints">
+    <span><kbd>↑</kbd><kbd>↓</kbd> navigate</span>
+    <span><kbd>↵</kbd> open</span>
+    <span><kbd>Esc</kbd> clear</span>
+    <span><kbd>Ctrl</kbd><kbd>K</kbd> search</span>
+    <span>100% on this device</span>
+  </div>
+</div>
+
+<div class="overlay" id="settingsOverlay">
+  <div class="modal" role="dialog" aria-modal="true" aria-label="QVX Settings">
+    <div class="modal-head">
+      <div><h2>Settings</h2><p>Watched folders, privacy guardrails &amp; local storage</p></div>
+      <button class="icon-btn" id="closeSettings" aria-label="Close">✕</button>
+    </div>
+
+    <div class="status-grid" id="statusGrid"></div>
+
+    <div class="section">
+      <div class="section-title">Indexing</div>
+      <div class="toggle-row">
+        <div>
+          <div class="toggle-label">Pause indexing</div>
+          <div class="toggle-desc">Temporarily halt background scanning and watching</div>
+        </div>
+        <button class="switch" id="pauseToggle" aria-label="Toggle pause"></button>
+      </div>
+      <div class="row" style="margin-top:8px">
+        <input class="field" id="capInput" type="number" min="1" max="100000" placeholder="Storage cap (MB)" />
+        <button class="btn" id="saveCap">Save</button>
+        <button class="btn ghost" id="scanNow">Scan now</button>
+      </div>
+      <div class="usage-bar"><div class="usage-fill" id="usageFill" style="width:0%"></div></div>
+      <div class="note" id="usageNote"></div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Watched folders</div>
+      <div class="row">
+        <input class="field" id="folderInput" type="text" placeholder="/home/me/Documents  or  C:\Users\me\Documents" />
+        <button class="btn" id="addFolder">Add</button>
+      </div>
+      <div class="list" id="folderList"></div>
+    </div>
+
+    <div class="section">
+      <div class="section-title">Exclusion rules</div>
+      <div class="row">
+        <input class="field" id="excludeInput" type="text" placeholder="Path or file to forget & exclude" />
+        <button class="btn ghost" id="addExclude">Exclude</button>
+      </div>
+      <div class="list" id="excludeList"></div>
+      <div class="note">
+        Automatic protection always excludes <code>.ssh</code>, <code>.gnupg</code>, <code>.env</code>,
+        browser profile databases, and password manager vaults unless explicitly allowed.
+        Files with detected secrets are badged and their snippets are redacted.
+      </div>
+    </div>
+  </div>
+</div>
+
+<div class="toast" id="toast"></div>
+
+<script>
+const $ = (s) => document.querySelector(s);
+const search = $('#search');
+const resultsEl = $('#results');
+const overlay = $('#settingsOverlay');
+let activeType = 'all';
+let results = [];
+let activeIndex = -1;
+let searchSeq = 0;
+let toastTimer = null;
+
+const esc = (s) => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+const api = async (url, options = {}) => {
+  const res = await fetch(url, { headers: {'Content-Type': 'application/json'}, ...options });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.detail || `Request failed (${res.status})`);
+  return data;
+};
+const toast = (msg) => {
+  const el = $('#toast');
+  el.textContent = msg;
+  el.classList.add('show');
+  clearTimeout(toastTimer);
+  toastTimer = setTimeout(() => el.classList.remove('show'), 2400);
+};
+const relTime = (ts) => {
+  const d = (Date.now() - ts * 1000) / 1000;
+  if (d < 60) return 'just now';
+  if (d < 3600) return `${Math.floor(d/60)}m ago`;
+  if (d < 86400) return `${Math.floor(d/3600)}h ago`;
+  if (d < 2592000) return `${Math.floor(d/86400)}d ago`;
+  return new Date(ts * 1000).toLocaleDateString();
+};
+const fmtSize = (n) => n < 1024 ? `${n} B` : n < 1048576 ? `${(n/1024).toFixed(0)} KB` : `${(n/1048576).toFixed(1)} MB`;
+const ICONS = {
+  text: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8"/><path d="M8 17h6"/></svg>`,
+  pdf: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h8"/><path d="M14 2v6h6"/><circle cx="17.5" cy="17.5" r="3"/><path d="M8 13h5"/><path d="M8 17h3"/></svg>`,
+  code: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m18 16 4-4-4-4"/><path d="m6 8-4 4 4 4"/><path d="m14.5 4-5 16"/></svg>`,
+  image: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="18" x="3" y="3" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/></svg>`,
+  screen: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="14" x="2" y="3" rx="2"/><path d="M8 21h8"/><path d="M12 17v4"/></svg>`,
+  lock: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="18" height="11" x="3" y="11" rx="2"/><path d="M7 11V7a5 5 0 0 1 10 0v4"/></svg>`,
+  receipt: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 2v20l2-1 2 1 2-1 2 1 2-1 2 1 2-1 2 1V2l-2 1-2-1-2 1-2-1-2 1-2-1-2 1Z"/><path d="M8 7h8"/><path d="M8 11h8"/><path d="M8 15h5"/></svg>`,
+  notebook: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6h4"/><path d="M2 10h4"/><path d="M2 14h4"/><path d="M2 18h4"/><rect width="16" height="20" x="4" y="2" rx="2"/><path d="M9 7h7"/><path d="M9 11h7"/></svg>`,
+  gamepad: `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect width="20" height="12" x="2" y="6" rx="4"/><path d="M6 12h4"/><path d="M8 10v4"/><path d="M15 13h.01"/><path d="M18 11h.01"/></svg>`,
+};
+const CODE_EXTS = new Set(['py','pyi','js','jsx','mjs','ts','tsx','java','kt','c','h','cpp','hpp','cc','cs','go','rs','rb','php','sh','bash','zsh','ps1','bat','cmd','sql','dart','swift','lua','r','m','css','scss','html','htm','xml','json','jsonl','yaml','yml','toml','ini','cfg','conf','tex','bib','dockerfile','makefile']);
+const IMAGE_EXTS = new Set(['png','jpg','jpeg','webp','bmp','tif','tiff','gif']);
+const SECRET_FILENAME_WORDS = ['password', 'passwords', 'auth', '2fa', 'secret', 'secrets', 'token', 'pin', 'recovery'];
+const CATEGORY_RULES = [
+  {icon: ICONS.receipt, words: ['invoice', 'bill', 'receipt', 'payment', 'usd', 'tax']},
+  {icon: ICONS.notebook, words: ['note', 'notes', 'todo', 'idea', 'journal', 'diary']},
+  {icon: ICONS.gamepad, words: ['game', 'steam', 'mod', 'movie', 'music']},
+];
+const filenameOf = (item) => String(item.title || item.file_path || '').split(/[\\/]/).pop() || '';
+const filenameHasSecretWords = (item) => {
+  const raw = filenameOf(item);
+  const tokens = raw.replace(/([a-z0-9])([A-Z])/g, '$1 $2').toLowerCase().split(/[^a-z0-9]+/).filter(Boolean);
+  const lower = raw.toLowerCase();
+  return SECRET_FILENAME_WORDS.some(w =>
+    tokens.includes(w) || (w !== 'auth' && w !== 'pin' && lower.includes(w))
+  );
+};
+const pickSmartIcon = (item) => {
+  if (item.is_sensitive || filenameHasSecretWords(item)) return ICONS.lock;
+  if (item.source_type === 'screen') return ICONS.screen;
+  const name = filenameOf(item).toLowerCase();
+  const ext = (name.split('.').pop() || '').toLowerCase();
+  const haystack = `${name} ${item.snippet || ''}`;
+  for (const rule of CATEGORY_RULES) {
+    if (rule.words.some(w => haystack.includes(w))) return rule.icon;
+  }
+  if (CODE_EXTS.has(ext)) return ICONS.code;
+  if (IMAGE_EXTS.has(ext)) return ICONS.image;
+  if (ext === 'pdf') return ICONS.pdf;
+  return ICONS.text;
+};
+const relPath = (full) => {
+  const home = (window.__qvxHome || '').replace(/\\/g, '/');
+  const p = String(full || '').replace(/\\/g, '/');
+  return home && p.startsWith(home + '/') ? '~/' + p.slice(home.length + 1) : p;
+};
+
+async function loadStatus() {
+  try {
+    const s = await api('/api/status');
+    $('#statusText').textContent = s.paused ? `Paused · ${s.count} indexed` : `${s.count} indexed`;
+    $('#statusDot').classList.toggle('paused', !!s.paused);
+    if (s.home) window.__qvxHome = s.home;
+  } catch (_) { $('#statusText').textContent = 'Offline'; }
+}
+
+async function doSearch() {
+  const seq = ++searchSeq;
+  const q = search.value.trim();
+  const progress = $('#progress');
+  progress.classList.add('active');
+  try {
+    const data = await api(`/api/search?q=${encodeURIComponent(q)}&type=${activeType}`);
+    if (seq !== searchSeq) return;
+    results = data.results || [];
+    activeIndex = results.length ? 0 : -1;
+    render();
+    $('#resultMeta').textContent = q ? `${results.length} result${results.length === 1 ? '' : 's'}` : '';
+    $('#clearBtn').classList.toggle('show', q.length > 0);
+  } catch (err) {
+    if (seq === searchSeq) toast(err.message);
+  } finally {
+    if (seq === searchSeq) progress.classList.remove('active');
+  }
+}
+
+function render() {
+  if (!results.length) {
+    resultsEl.innerHTML = `<div class="empty">
+      <h2>No results</h2>
+      <p>Add a watched folder in Settings, then search naturally for anything you've seen.</p>
+    </div>`;
+    return;
+  }
+  resultsEl.innerHTML = results.map((r, i) => {
+    const thumb = r.thumbnail_url
+      ? `<img src="${esc(r.thumbnail_url)}" alt="" loading="lazy">`
+      : pickSmartIcon(r);
+    const filenameMatch = filenameHasSecretWords(r);
+    const badge = r.is_sensitive || filenameMatch
+      ? `<span class="warn" title="${filenameMatch ? 'Marked sensitive from filename alone; contents are not indexed' : 'Potential secrets detected: ' + esc((r.sensitive_reasons || []).join(', '))}"><span class="warn-icon">•</span>${filenameMatch ? 'Sensitive · filename match' : esc((r.sensitive_reasons || [])[0] || 'Sensitive')}</span>`
+      : '';
+    return `<article class="card ${i === activeIndex ? 'selected' : ''}" data-index="${i}" style="animation-delay:${Math.min(i * 18, 120)}ms">
+      <div class="thumb">${thumb}</div>
+      <div class="body">
+        <div class="line-1">
+          <span class="filename" title="${esc(r.file_path)}">${esc(r.title)}</span>
+          <span class="relpath">${esc(relPath(r.file_path))}</span>
+        </div>
+        <div class="snippet">${r.snippet_html || ''}</div>
+        <div class="meta"><span>${esc(relTime(r.timestamp))}</span><span>·</span><span>${esc(fmtSize(r.size_bytes))}</span>${badge}</div>
+      </div>
+      <div class="actions">
+        <button class="act primary" data-action="open-file" data-path="${esc(r.file_path)}">Open</button>
+        <button class="act" data-action="open-folder" data-path="${esc(r.file_path)}">Folder</button>
+        <button class="act danger" data-action="exclude" data-path="${esc(r.file_path)}">Exclude</button>
+      </div>
+    </article>`;
+  }).join('');
+}
+
+function setActive(i) {
+  if (!results.length) return;
+  activeIndex = (i + results.length) % results.length;
+  document.querySelectorAll('.card').forEach((el, idx) => {
+    el.classList.toggle('selected', idx === activeIndex);
+    if (idx === activeIndex) el.scrollIntoView({block: 'nearest', behavior: 'smooth'});
+  });
+}
+
+async function openPath(path, target = 'file') {
+  try { await api('/api/open', {method: 'POST', body: JSON.stringify({path, target})}); }
+  catch (err) { toast(err.message); }
+}
+
+async function excludePath(path) {
+  try {
+    await api('/api/exclusions', {method: 'POST', body: JSON.stringify({path})});
+    toast('Forgotten & excluded');
+    doSearch();
+    if (overlay.classList.contains('open')) loadSettings();
+  } catch (err) { toast(err.message); }
+}
+
+// Events
+let debounce;
+search.addEventListener('input', () => { clearTimeout(debounce); debounce = setTimeout(doSearch, 140); });
+$('#clearBtn').addEventListener('click', () => { search.value = ''; doSearch(); search.focus(); });
+$('#filters').addEventListener('click', (e) => {
+  const pill = e.target.closest('.filter-pill');
+  if (!pill) return;
+  document.querySelectorAll('.filter-pill').forEach(p => p.classList.toggle('active', p === pill));
+  activeType = pill.dataset.type;
+  doSearch();
+});
+resultsEl.addEventListener('click', (e) => {
+  const card = e.target.closest('.card');
+  if (!card) return;
+  const i = Number(card.dataset.index);
+  const act = e.target.closest('[data-action]');
+  if (act) {
+    e.stopPropagation();
+    const {action, path} = act.dataset;
+    if (action === 'open-file') openPath(path, 'file');
+    else if (action === 'open-folder') openPath(path, 'folder');
+    else if (action === 'exclude') excludePath(path);
+    return;
+  }
+  setActive(i);
+  openPath(results[i].file_path, 'file');
+});
+
+document.addEventListener('keydown', (e) => {
+  const inField = /INPUT|TEXTAREA/.test(document.activeElement.tagName);
+  if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'k') {
+    e.preventDefault();
+    closeSettings();
+    search.focus();
+    search.select();
+    return;
+  }
+  if (e.key === 'Escape') {
+    if (overlay.classList.contains('open')) { closeSettings(); return; }
+    if (search.value) { search.value = ''; doSearch(); }
+    else search.blur();
+    return;
+  }
+  if (overlay.classList.contains('open')) return;
+  if (e.key === 'ArrowDown') { e.preventDefault(); setActive(activeIndex + 1); }
+  else if (e.key === 'ArrowUp') { e.preventDefault(); setActive(activeIndex - 1); }
+  else if (e.key === 'Enter' && activeIndex >= 0 && results[activeIndex]) {
+    e.preventDefault();
+    openPath(results[activeIndex].file_path, 'file');
+  } else if (!inField && e.key.length === 1) {
+    search.focus();
+  }
+});
+
+// Settings modal
+const openSettings = async () => { overlay.classList.add('open'); await loadSettings(); };
+const closeSettings = () => overlay.classList.remove('open');
+$('#settingsBtn').addEventListener('click', openSettings);
+$('#closeSettings').addEventListener('click', closeSettings);
+overlay.addEventListener('click', (e) => { if (e.target === overlay) closeSettings(); });
+
+async function loadSettings() {
+  try {
+    const s = await api('/api/settings');
+    const st = s.status;
+    const cap = Number(s.settings.storage_cap_mb || 512);
+    $('#pauseToggle').classList.toggle('on', !s.paused);
+    $('#capInput').value = cap;
+    const usedMb = st.total_bytes / 1048576;
+    $('#usageFill').style.width = Math.min(100, (usedMb / cap) * 100) + '%';
+    $('#usageNote').textContent = `${usedMb.toFixed(1)} MB of ${cap} MB used · ${st.count} items · ${st.screens} screens · ${st.sensitive} privacy-badged`;
+    $('#statusGrid').innerHTML = `
+      <div class="stat"><b>${st.count}</b><small>Indexed items</small></div>
+      <div class="stat"><b>${st.screens}</b><small>Screen captures</small></div>
+      <div class="stat"><b>${s.embeddings.available ? 'ONNX' : 'FTS'}</b><small>${esc(s.embeddings.model)}</small></div>`;
+    $('#folderList').innerHTML = s.watched_folders.length
+      ? s.watched_folders.map(f => `<div class="list-item"><span>${esc(f.path)}</span><button class="mini-btn" data-remove-folder="${esc(f.path)}">Remove</button></div>`).join('')
+      : '<div class="list-item"><span>No watched folders yet — add one above.</span></div>';
+    $('#excludeList').innerHTML = s.exclusions.length
+      ? s.exclusions.map(x => `<div class="list-item"><span>${esc(x.path)}<span class="sub">${esc(x.reason)}</span></span><button class="mini-btn" data-remove-exclude="${esc(x.path)}">Allow</button></div>`).join('')
+      : '<div class="list-item"><span>No custom exclusions.</span></div>';
+    loadStatus();
+  } catch (err) { toast(err.message); }
+}
+
+$('#pauseToggle').addEventListener('click', async (e) => {
+  const paused = e.currentTarget.classList.contains('on');
+  await api('/api/settings', {method: 'POST', body: JSON.stringify({paused})});
+  loadSettings();
+  toast(paused ? 'Indexing paused' : 'Indexing resumed');
+});
+$('#saveCap').addEventListener('click', async () => {
+  try {
+    await api('/api/settings', {method: 'POST', body: JSON.stringify({storage_cap_mb: Number($('#capInput').value)})});
+    await loadSettings();
+    toast('Storage cap updated');
+  } catch (err) { toast(err.message); }
+});
+$('#scanNow').addEventListener('click', async () => {
+  toast('Scanning watched folders…');
+  try {
+    const r = await api('/api/scan', {method: 'POST', body: '{}'});
+    await loadSettings();
+    doSearch();
+    toast(`Indexed ${r.indexed} new item(s)`);
+  } catch (err) { toast(err.message); }
+});
+$('#addFolder').addEventListener('click', async () => {
+  const path = $('#folderInput').value.trim();
+  if (!path) return;
+  try {
+    await api('/api/folders', {method: 'POST', body: JSON.stringify({path})});
+    $('#folderInput').value = '';
+    await loadSettings();
+    doSearch();
+    toast('Folder added & scanning');
+  } catch (err) { toast(err.message); }
+});
+$('#folderList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-remove-folder]');
+  if (!btn) return;
+  await api('/api/folders?path=' + encodeURIComponent(btn.dataset.removeFolder), {method: 'DELETE'});
+  loadSettings();
+});
+$('#addExclude').addEventListener('click', async () => {
+  const path = $('#excludeInput').value.trim();
+  if (!path) return;
+  await excludePath(path);
+  $('#excludeInput').value = '';
+});
+$('#excludeList').addEventListener('click', async (e) => {
+  const btn = e.target.closest('[data-remove-exclude]');
+  if (!btn) return;
+  await api('/api/exclusions?path=' + encodeURIComponent(btn.dataset.removeExclude), {method: 'DELETE'});
+  loadSettings();
+  toast('Exclusion removed');
+});
+
+if (/Mac|iPhone|iPad/.test(navigator.platform)) $('#shortcutHint').textContent = '⌘ K';
+loadStatus();
+doSearch();
+setInterval(loadStatus, 12000);
+</script>
+</body>
+</html>
