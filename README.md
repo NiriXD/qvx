@@ -39,4 +39,4 @@ pip install -e .
 
 ## License
 
-MIT License — Free and Open-Source Software (FOSS).
+MIT License - Free and Open-Source Software (FOSS).
